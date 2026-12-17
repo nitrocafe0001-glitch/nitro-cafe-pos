@@ -14,7 +14,12 @@
  togglePassword.addEventListener('click',()=>{const show=passwordInput.type==='password';passwordInput.type=show?'text':'password';togglePassword.textContent=show?'Hide':'Show';togglePassword.setAttribute('aria-label',show?'Hide password':'Show password');togglePassword.setAttribute('aria-pressed',String(show))});
  async function start(password){
   const r=await fetch('/api/shared-data',{headers:{'x-pos-password':password}});
-  if(!r.ok)throw new Error('Login failed or shared sync is not configured.');
+  if(!r.ok){
+   let detail='';
+   try{const body=await r.json();detail=body.error||body.message||''}catch(_){}
+   if(r.status>=500)throw new Error('Password accepted, but shared database is not responding. Please wait for Supabase to become Healthy, then try again.'+(detail?' ('+detail+')':''));
+   throw new Error(detail||'Login failed or shared sync is not configured.');
+  }
   sessionStorage.setItem('nitroPosPassword',password);
   const script=document.createElement('script');script.src='app.js';document.body.appendChild(script);gate.remove();
  }
