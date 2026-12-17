@@ -687,8 +687,8 @@ function settings(){return `<section class="panel"><h2>Restaurant Settings</h2><
 <div class="field"><label>Company / Cafe Name *</label><input id="setName" required value="${esc(db.settings.name)}"></div>
 <div class="field"><label>Logo / Photo (Optional)</label><input id="setLogo" type="file" accept="image/*"><small class="muted">Maximum 500 KB</small>${db.settings.logo?`<img src="${esc(db.settings.logo)}" style="display:block;max-width:120px;max-height:80px;margin-top:8px;object-fit:contain">`:''}</div>
 <div class="field"><label>FSSAI Certificate Number</label><input id="setFssai" value="${esc(db.settings.fssai||'')}"></div>
-<div class="field"><label>GSTIN</label><input id="setGstin" value="${esc(db.settings.gstin||'')}"></div>
-<div class="field"><label>GST Percentage (%)</label><input id="setTax" type="number" min="0" max="100" step="0.01" value="${Number(db.settings.tax)||0}"></div>
+<div class="field"><label>GSTIN (Optional)</label><input id="setGstin" value="${esc(db.settings.gstin||'')}"></div>
+<div class="field"><label>GST Percentage (%) (Optional; leave 0 for no GST)</label><input id="setTax" type="number" min="0" max="100" step="0.01" value="${Number(db.settings.tax)||0}"></div>
 <div class="field"><label>Company Mobile Number</label><input id="setPhone" value="${esc(db.settings.phone||'')}"></div>
 <div class="field" style="grid-column:1/-1"><label>Address</label><input id="setAddress" value="${esc(db.settings.address||'')}"></div>
 <div class="field"><label>Receipt Printer Width</label><select id="setPrinterWidth"><option value="58" ${String(db.settings.printerWidth||'58')==='58'?'selected':''}>58 mm</option><option value="80" ${String(db.settings.printerWidth||'58')==='80'?'selected':''}>80 mm</option></select></div>
@@ -740,7 +740,7 @@ function settings(){return `<section class="panel"><h2>Restaurant Settings</h2><
  <table>${o.items.map(i=>`<tr><td>${esc(i.name)} \u00D7 ${i.qty}</td><td class="right">${money(i.price*i.qty)}</td></tr>`).join('')}
  <tr><td>Subtotal</td><td class="right">${money(o.subtotal)}</td></tr>
  <tr><td>Discount</td><td class="right">-${money(o.discount)}</td></tr>
- <tr><td>Tax</td><td class="right">${money(o.tax)}</td></tr>
+ ${Number(o.tax)>0?`<tr><td>GST</td><td class="right">${money(o.tax)}</td></tr>`:'' }
  <tr class="total"><td>Total</td><td class="right">${money(o.total)}</td></tr>
  <tr><td>Payment</td><td class="right">${esc(o.payment)}</td></tr></table>
  <p>Thank you! Visit again.</p>
