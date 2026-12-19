@@ -42,7 +42,7 @@ const menuSeed=[
 const sharedPassword=sessionStorage.getItem('nitroPosPassword')||'';
 const authHeaders={'Content-Type':'application/json','x-pos-password':sharedPassword};
 const blankDb=()=>({settings:{name:'NITRO CAF\u00C9',address:'',phone:'',tax:0},menu:[],orders:[],expenses:[],customers:[],ingredients:[],ingredientLedger:[],staff:[{name:'Owner',role:'Administrator',phone:''}],next:1001});
-let remoteApplying=false, lastRemote='', lastLocalWrite=0, writeQueue=Promise.resolve(), remoteVersion=0;
+let remoteApplying=false, lastRemote='', lastLocalWrite=0, writeQueue=Promise.resolve(), remoteVersion=0, pendingWrites=0;
 let db=blankDb();
 try{
  const r=await fetch('/api/shared-data',{headers:authHeaders});
@@ -65,17 +65,22 @@ localStorage.nitrocafepos=JSON.stringify(db);
 
 let settingsUnlocked=false,pendingSettingsToken='';let cart=[],payment='Cash',orderType='Takeaway',page='dashboard',reportDate='',kitchenDate='',dashboardDate='',salesDate='',expensesDate='',cancelledDate='';function save(){
  const snapshot=JSON.stringify(db);localStorage.nitrocafepos=snapshot;
- if(remoteApplying)return;
+ if(remoteApplying)return Promise.resolve(true);
  const settingsToken=pendingSettingsToken;pendingSettingsToken='';
- lastLocalWrite=Date.now();
- writeQueue=writeQueue.then(async()=>{
+ lastLocalWrite=Date.now();pendingWrites++;
+ const task=writeQueue.then(async()=>{
   const r=await fetch('/api/shared-data',{method:'PUT',headers:{...authHeaders,...(settingsToken?{'x-settings-otp-token':settingsToken}:{})},body:JSON.stringify({data:JSON.parse(snapshot),expectedVersion:remoteVersion})});
-  if(r.status===401){sessionStorage.removeItem('nitroPosPassword');location.reload();return}
+  if(r.status===401){sessionStorage.removeItem('nitroPosPassword');location.reload();throw new Error('POS login expired.');}
   const result=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(r.status===409?'Another device changed the POS data. Refresh this device before saving again.':(result.error||'Server sync failed.'));
-  remoteVersion=Number(result.version)||remoteVersion;
+  if(!r.ok)throw new Error(r.status===409?'Another device changed the POS data. Refresh before saving again.':(result.error||'Server sync failed.'));
+  if(result.ok!==true||!Number.isSafeInteger(Number(result.version)))throw new Error('Server did not confirm the save. Please retry.');
+  remoteVersion=Number(result.version);
   lastRemote=JSON.stringify(result.data||JSON.parse(snapshot));
- }).catch(e=>{if(typeof toast==='function')toast(e.message||'Server sync failed. Check internet connection.')});
+  return true;
+ });
+ writeQueue=task.catch(()=>{});
+ return task.catch(e=>{if(typeof toast==='function')toast(e.message||'Server sync failed. Check internet connection.');return false})
+  .finally(()=>{pendingWrites=Math.max(0,pendingWrites-1)});
 }if(lastRemote && JSON.stringify(db)!==lastRemote)save();function toast(t){$('#toast').textContent=t;$('#toast').classList.add('show');setTimeout(()=>$('#toast').classList.remove('show'),2800)}async function requestSettingsOtp(){
  try{
   const r=await fetch('/api/settings/request-otp',{method:'POST',headers:authHeaders});
@@ -323,15 +328,22 @@ function filterManageMenu(){let q=($('#manageMenuSearch')?.value||'').toLowerCas
 function openMenuEditor(existing){let m=existing||null;$('#menuEditorRoot').innerHTML=`<div class="editor-backdrop" onclick="if(event.target===this)closeMenuEditor()"><section class="editor-panel"><div class="section-head"><div><h2>${m?'Edit menu item':'Add new menu item'}</h2><small>Update item details and food photo</small></div><button class="btn" onclick="closeMenuEditor()">x</button></div><form id="menuEditorForm" onsubmit="saveMenuEditor(event,${m?m.id:'null'})"><div class="formgrid"><div class="field"><label>Item name *</label><input id="edName" required maxlength="90" value="${esc(m?.name||'')}"></div><div class="field"><label>Price (\u20B9) *</label><input id="edPrice" type="number" required min="0" step=".01" value="${m?.price??''}"></div><div class="field"><label>Category *</label><input id="edCategory" list="menuCategories" required value="${esc(m?.category||'Hotdogs')}"><datalist id="menuCategories">${[...new Set([...db.menu.map(x=>x.category),'Hotdogs','Fries','Wings','Burgers','Juices','Ice Tea','Boba','Hot Drinks','Momos','Combo Offers','Sides'])].map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div><div class="field"><label>Stock quantity</label><input id="edStock" type="number" min="0" step="1" value="${m?.stock??50}"></div></div><div class="field" style="margin-top:12px"><label>Photo URL (paste a direct image URL)</label><input id="edPhotoUrl" type="text" placeholder="https://\u2026" value="${esc(m?.photo||'')}" oninput="previewMenuPhoto(this.value)"></div><div class="field" style="margin-top:12px"><label>Or upload photo from your device</label><input id="edPhotoFile" type="file" accept="image/*" onchange="uploadMenuPhoto(this)"><small>Image will be resized and saved in this browser.</small></div><img id="edPhotoPreview" class="editor-preview" src="${esc(m?.photo||'food-placeholder.svg')}" alt="Food photo preview" onerror="this.src='food-placeholder.svg'"><input type="hidden" id="edPhotoData" value=""><div class="actions" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn" onclick="closeMenuEditor()">Cancel</button><button type="submit" class="primary">Save menu item</button></div></form></section></div>`}
 function previewMenuPhoto(url){if(url&&/^https?:\/\//i.test(url)){$('#edPhotoPreview').src=url;$('#edPhotoData').value=''}}
 function uploadMenuPhoto(input){let file=input.files?.[0];if(!file)return;if(!file.type.startsWith('image/'))return toast('Please choose an image file.');let reader=new FileReader();reader.onload=()=>{let img=new Image();img.onload=()=>{let scale=Math.min(1,1100/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);let data=canvas.toDataURL('image/jpeg',.78);$('#edPhotoData').value=data;$('#edPhotoPreview').src=data;$('#edPhotoUrl').value=''};img.onerror=()=>toast('Could not read this image.');img.src=reader.result};reader.readAsDataURL(file)}
-function saveMenuEditor(e,id){
+async function saveMenuEditor(e,id){
  e.preventDefault();
  let name=$('#edName').value.trim(),price=Number($('#edPrice').value),category=$('#edCategory').value.trim(),stock=Math.max(0,Number($('#edStock').value)||0);
  if(!name||!category||!Number.isFinite(price)||price<0)return toast('Please enter a valid name, category and price.');
  let old=id===null?null:db.menu.find(x=>x.id===id);
+ let previous=old?{...old}:null;
  let photo=$('#edPhotoData').value||$('#edPhotoUrl').value.trim()||(old?.photo||'');
  if(old)Object.assign(old,{name,price,category,stock,photo});
  else db.menu.push({id:Date.now(),name,price,category,stock,photo,emoji:''});
- try{save();closeMenuEditor();render();toast(old?'Menu item updated':'Menu item added')}catch(err){toast('Could not save menu item. Please try again.')}
+ const saved=await save();
+ if(!saved){
+  if(old)Object.assign(old,previous);
+  else db.menu=db.menu.filter(x=>x.name!==name||Number(x.price)!==price||Number(x.stock)!==stock);
+  render();return;
+ }
+ closeMenuEditor();render();toast(old?'Menu item updated and synced':'Menu item added and synced');
 }
 function closeMenuEditor(){$('#menuEditorRoot').innerHTML=''}
 function addMenu(existing){openMenuEditor(existing||null)}function editMenu(id){addMenu(db.menu.find(m=>m.id===id))}async function deleteMenu(id) {
@@ -524,7 +536,7 @@ function editIngredientRecipe(menuId){
   item.stock=Number(item.stock||0)+qty;
   db.ingredientLedger.push({id:Date.now(),ingredientId:id,name:item.name,type:'Purchase',qty,unit:item.unit,date:new Date().toISOString(),note:supplier});
   save();render();
-}function inventory(){return `<section class="panel"><div class="section-head"><h2>Stock & Reorder</h2><button class="primary" onclick="addStock()">+ Add stock item</button></div>${table(['Item','Category','On hand','Status','Update'],db.menu.map(m=>`<tr><td>${esc(m.name)}</td><td>${esc(m.category)}</td><td>${m.stock}</td><td><span class="badge ${m.stock<=5?'':'green'}">${m.stock<=5?'Low stock':'In stock'}</span></td><td><button class="btn" onclick="stockChange(${m.id})">Adjust</button></td></tr>`).join(''))}</section>`}function stockChange(id){let m=db.menu.find(x=>x.id===id),n=prompt('New stock quantity for '+m.name,m.stock);if(n!==null&&Number(n)>=0){m.stock=Number(n);save();render()}}function addStock(){let id=Number(prompt('Enter menu item ID to adjust: '+db.menu.map(m=>`${m.id}=${m.name}`).join(', ')));if(db.menu.some(m=>m.id===id))stockChange(id)}
+}function inventory(){return `<section class="panel"><div class="section-head"><h2>Stock & Reorder</h2><button class="primary" onclick="addStock()">+ Add stock item</button></div>${table(['Item','Category','On hand','Status','Update'],db.menu.map(m=>`<tr><td>${esc(m.name)}</td><td>${esc(m.category)}</td><td>${m.stock}</td><td><span class="badge ${m.stock<=5?'':'green'}">${m.stock<=5?'Low stock':'In stock'}</span></td><td><button class="btn" onclick="stockChange(${m.id})">Adjust</button></td></tr>`).join(''))}</section>`}async function stockChange(id){let m=db.menu.find(x=>x.id===id);if(!m)return;let previous=Number(m.stock)||0,n=prompt('New stock quantity for '+m.name,m.stock);if(n===null)return;let next=Number(n);if(!Number.isFinite(next)||next<0||!Number.isInteger(next))return toast('Enter a valid whole-number stock quantity.');m.stock=next;render();const saved=await save();if(saved){render();toast(m.name+' stock saved and synced.')}else{m.stock=previous;render()}}function addStock(){let id=Number(prompt('Enter menu item ID to adjust: '+db.menu.map(m=>`${m.id}=${m.name}`).join(', ')));if(db.menu.some(m=>m.id===id))stockChange(id)}
 function customers(){return `<section class="panel"><div class="section-head"><h2>Customer Directory</h2><button class="btn" onclick="exportCsv('customers')">Export CSV</button></div>${table(['Customer','Mobile','Visits','Sales total'],db.customers.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td>${c.visits}</td><td>${money(c.total)}</td></tr>`).join(''))}</section>`}function setReportDate(value){reportDate=value||today();render()}
 function reports(){
   if(!reportDate)reportDate=today();
@@ -833,7 +845,7 @@ window.resetData=resetData;
 $('#clock').textContent=new Date().toLocaleDateString('en-IN',{dateStyle:'medium'});render();
 if(!lastRemote){save()}
 setInterval(async()=>{
- if(Date.now()-lastLocalWrite<2500)return;
+ if(pendingWrites>0||Date.now()-lastLocalWrite<3500)return;
  try{
   const r=await fetch('/api/shared-data',{headers:authHeaders});
   if(r.status===401){sessionStorage.removeItem('nitroPosPassword');location.reload();return}
